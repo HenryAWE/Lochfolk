@@ -156,13 +156,25 @@ add_subdirectory(
 set(BUILD_SHARED_LIBS ${_lochfolk_build_shared_libs})
 unset(_lochfolk_build_shared_libs)
 
+# PIC lets the static objects be linked into a shared Lochfolk. It is not
+# needed for Emscripten, where a static build ends up in a single wasm module,
+# and wasm PIC code generation (table-index-relative relocations, __memory_base,
+# ...) is not what the Emscripten linker expects: with PIC enabled, zlib-ng's
+# function pointer table was emitted with table-index-relative relocations that
+# were miscompiled into invalid wasm. Keep PIC off for Emscripten unless a
+# side-module (shared) build is requested.
+set(_lochfolk_vendored_pic ON)
+if(EMSCRIPTEN)
+    set(_lochfolk_vendored_pic ${lochfolk_shared})
+endif()
+
 # minizip-ng is an implementation detail: build it with hidden visibility so
 # its symbols stay out of the dynamic symbol table of liblochfolk.so and of any
-# shared library that links the bundled static archive. PIC lets the static
-# objects be linked into a shared Lochfolk. It also uses the project's LTO
-# setting, so the vendored C code is optimized together with Lochfolk.
+# shared library that links the bundled static archive. It also uses the
+# project's LTO setting, so the vendored C code is optimized together with
+# Lochfolk.
 set_target_properties(minizip PROPERTIES
-    POSITION_INDEPENDENT_CODE ON
+    POSITION_INDEPENDENT_CODE ${_lochfolk_vendored_pic}
     C_VISIBILITY_PRESET hidden
     INTERPROCEDURAL_OPTIMIZATION ${LOCHFOLK_LTO_ENABLED}
 )
@@ -175,7 +187,7 @@ set_target_properties(minizip PROPERTIES
 # the project's LTO setting.
 if(TARGET zlib-ng)
     set_target_properties(zlib-ng PROPERTIES
-        POSITION_INDEPENDENT_CODE ON
+        POSITION_INDEPENDENT_CODE ${_lochfolk_vendored_pic}
         C_VISIBILITY_PRESET hidden
         INTERPROCEDURAL_OPTIMIZATION ${LOCHFOLK_LTO_ENABLED}
     )
