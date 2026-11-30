@@ -77,6 +77,34 @@ add_custom_command(
 add_custom_target(lochfolk_test_data ALL DEPENDS ${LOCHFOLK_TEST_STAMP})
 
 # ---------------------------------------------------------------------------
+# Emscripten test helpers
+# ---------------------------------------------------------------------------
+
+# Add a host file or directory to an Emscripten test executable with emcc's
+# --preload-file link option. The data is packed into the executable's virtual
+# file system (MEMFS) under <virtual-path>, so the tests can read it through
+# ordinary paths and do not need -sNODERAWFS to see the build tree.
+#
+#   emscripten_add_file(<target> <source> <virtual-path>)
+#
+# Does nothing when not building with Emscripten, so callers can invoke it
+# unconditionally.
+function(emscripten_add_file target source virtual_path)
+    if(NOT EMSCRIPTEN)
+        return()
+    endif()
+
+    if(NOT TARGET ${target})
+        message(FATAL_ERROR "emscripten_add_file: unknown target '${target}'")
+    endif()
+
+    get_filename_component(_emscripten_add_file_source "${source}" ABSOLUTE)
+    target_link_options(${target} PRIVATE
+        "--preload-file=${_emscripten_add_file_source}@${virtual_path}"
+    )
+endfunction()
+
+# ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
 add_executable(test_path test_path.cpp)
@@ -94,8 +122,28 @@ set_target_properties(test_vfs PROPERTIES
     INTERPROCEDURAL_OPTIMIZATION ${LOCHFOLK_LTO_ENABLED}
 )
 add_dependencies(test_vfs lochfolk_test_data)
+
+# Emscripten test executables cannot see the build tree through the host file
+# system, so package the staged fixtures into their virtual file system instead
+# of building the tests with -sNODERAWFS. MEMFS is rooted at "/", which keeps
+# the relative "test_vfs_data/..." fixture paths working. The generated data
+# package is loaded relative to the process working directory, so the test runs
+# from the directory that holds test_vfs.js and test_vfs.data.
+emscripten_add_file(test_vfs "${LOCHFOLK_TEST_DATA_DIR}" /test_vfs_data)
+
+if(EMSCRIPTEN)
+    set(LOCHFOLK_TEST_VFS_WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY})
+    # Re-link when the staged fixtures change; add_dependencies alone only
+    # orders the custom target before the executable.
+    set_property(TARGET test_vfs APPEND PROPERTY LINK_DEPENDS
+        ${LOCHFOLK_TEST_STAMP}
+    )
+else()
+    set(LOCHFOLK_TEST_VFS_WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+endif()
+
 add_test(
     NAME test_vfs
     COMMAND test_vfs
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    WORKING_DIRECTORY ${LOCHFOLK_TEST_VFS_WORKING_DIRECTORY}
 )

@@ -210,7 +210,7 @@ jobs:
             -Dlochfolk_prefer_system_gtest=OFF \
             -DCMAKE_CROSSCOMPILING_EMULATOR="$EMSDK_NODE" \
             -DCMAKE_CXX_FLAGS="-fwasm-exceptions" \
-            -DCMAKE_EXE_LINKER_FLAGS="-fwasm-exceptions -sALLOW_MEMORY_GROWTH=1 -sNODERAWFS=1"
+            -DCMAKE_EXE_LINKER_FLAGS="-fwasm-exceptions -sALLOW_MEMORY_GROWTH=1"
 
       - name: Build
         run: cmake --build build-wasm --verbose
