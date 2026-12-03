@@ -177,3 +177,54 @@ jobs:
           cmake --install build --prefix install
           ls install/lib
           ls install/include/lochfolk
+
+  WASM:
+    name: WebAssembly (Emscripten 7.0.1, static only)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup Emscripten
+        uses: mymindstorm/setup-emsdk@v16
+        with:
+          # Keep in sync with the Emscripten version the WebAssembly port is
+          # developed against (reported by `emcc --version`).
+          version: 7.0.1
+
+      - name: Verify Emscripten
+        run: |
+          emcc --version
+          "$EMSDK_NODE" --version
+
+      - name: Configure
+        run: |
+          # WebAssembly builds are static-only: there is no shared library
+          # (.so) variant, so never enable lochfolk_shared here.
+          cmake -S . -B build-wasm -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$EMSDK/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -Dlochfolk_shared=OFF \
+            -Dlochfolk_build_test=ON \
+            -Dlochfolk_prefer_system_gtest=OFF \
+            -DCMAKE_CROSSCOMPILING_EMULATOR="$EMSDK_NODE" \
+            -DCMAKE_CXX_FLAGS="-fwasm-exceptions" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fwasm-exceptions -sALLOW_MEMORY_GROWTH=1"
+
+      - name: Build
+        run: cmake --build build-wasm --verbose
+
+      - name: Test
+        run: ctest --test-dir build-wasm --output-on-failure --no-tests=error
+
+      - name: Install
+        run: |
+          cmake --install build-wasm --prefix install-wasm
+          test -f install-wasm/lib/liblochfolk.a
+          if [ -e install-wasm/lib/liblochfolk.so ]; then
+            echo "::error::WebAssembly builds must only produce a static library"
+            exit 1
+          fi
+          ls install-wasm/lib
+          ls install-wasm/include/lochfolk
