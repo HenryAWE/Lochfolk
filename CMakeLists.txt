@@ -25,6 +25,10 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
 include(GNUInstallDirs)
 
+if(NOT EMSCRIPTEN)
+    find_package(Threads REQUIRED)
+endif()
+
 option(lochfolk_shared "Build Lochfolk as a shared library" OFF)
 option(lochfolk_enable_lto
     "Enable link-time optimization (default: ON for shared builds)" ${lochfolk_shared}
@@ -251,6 +255,9 @@ set_target_properties(lochfolk PROPERTIES
 # headers directly (<mz.h>, <mz_zip.h>, ...), so no installed-layout copy is
 # needed.
 target_link_libraries(lochfolk PRIVATE minizip)
+if(TARGET Threads::Threads)
+    target_link_libraries(lochfolk PRIVATE Threads::Threads)
+endif()
 
 # Vendored static dependencies are merged into the static library, so an
 # installed liblochfolk.a is self-contained: consumers need neither a

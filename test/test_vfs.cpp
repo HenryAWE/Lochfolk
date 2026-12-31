@@ -12,6 +12,10 @@
 #include <system_error>
 #include <utility>
 #include <vector>
+#if !defined(__EMSCRIPTEN__)
+#    include <atomic>
+#    include <thread>
+#endif
 
 namespace
 {
@@ -548,6 +552,84 @@ TEST(VFS, ReadEmptyEntryFromArchive)
         EXPECT_EQ(read_all(*fh), "");
     }
 }
+
+#if !defined(__EMSCRIPTEN__)
+TEST(VFS, ConcurrentArchiveReads)
+{
+    if(!std::filesystem::exists("test_vfs_data/ar.zip"))
+        GTEST_SKIP() << "test_vfs_data/ar.zip not found";
+
+    lochfolk::virtual_file_system vfs;
+    vfs.mount_archive("/archive", "test_vfs_data/ar.zip");
+
+    struct archive_file
+    {
+        const char* path;
+        std::string contents;
+    };
+
+    const archive_file files[] = {
+        {"/archive/info.txt", "archive\n"},
+        {"/archive/data/value.txt", "182375 182376\n"},
+        {"/archive/crlf.txt", "line1\r\nline2\r\n"},
+        {"/archive/empty.txt", ""},
+    };
+
+    constexpr int thread_count = 4;
+    constexpr int iterations = 100;
+    std::atomic<bool> failed{false};
+    std::vector<std::thread> threads;
+    threads.reserve(thread_count);
+
+    for(int t = 0; t < thread_count; ++t)
+    {
+        threads.emplace_back(
+            [&]()
+            {
+                bool ok = true;
+                for(int i = 0; i < iterations && ok; ++i)
+                {
+                    for(const auto& file : files)
+                    {
+                        try
+                        {
+                            if(vfs.read_string(file.path, false) != file.contents)
+                            {
+                                ok = false;
+                                break;
+                            }
+                            if(vfs.file_size(file.path) != file.contents.size())
+                            {
+                                ok = false;
+                                break;
+                            }
+                            auto fh = vfs.fopen(file.path);
+                            if(read_all(*fh) != file.contents)
+                            {
+                                ok = false;
+                                break;
+                            }
+                        }
+                        catch(...)
+                        {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+
+                if(!ok)
+                    failed.store(true, std::memory_order_relaxed);
+            }
+        );
+    }
+
+    for(auto& thread : threads)
+        thread.join();
+
+    EXPECT_FALSE(failed.load(std::memory_order_relaxed));
+}
+#endif
 
 TEST(VFS, MountArchiveRejectsUnsafeEntries)
 {

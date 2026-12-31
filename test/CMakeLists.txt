@@ -117,6 +117,9 @@ add_test(NAME test_path COMMAND test_path)
 
 add_executable(test_vfs test_vfs.cpp)
 target_link_libraries(test_vfs PRIVATE Lochfolk::lochfolk GTest::gtest_main)
+if(NOT EMSCRIPTEN)
+    target_link_libraries(test_vfs PRIVATE Threads::Threads)
+endif()
 target_compile_options(test_vfs PRIVATE ${LOCHFOLK_WARNING_OPTIONS})
 set_target_properties(test_vfs PROPERTIES
     INTERPROCEDURAL_OPTIMIZATION ${LOCHFOLK_LTO_ENABLED}

@@ -87,8 +87,7 @@ std::vector<std::byte> zip_archive::read_bytes(std::int64_t offset) const
 {
     std::vector<std::byte> result;
 
-    goto_entry(offset);
-    auto entry = open_current();
+    auto entry = current_entry(*this, offset);
 
     std::size_t sz = entry.file_size();
     result.resize(sz);
@@ -101,12 +100,28 @@ std::vector<std::byte> zip_archive::read_bytes(std::int64_t offset) const
 
 std::uint64_t zip_archive::get_file_size(std::int64_t offset) const
 {
-    goto_entry(offset);
-    return entry_file_size();
+    {
+        std::shared_lock lock(m_mutex);
+        if(auto it = m_file_sizes.find(offset); it != m_file_sizes.end())
+            return it->second;
+    }
+
+    std::unique_lock lock(m_mutex);
+    if(auto it = m_file_sizes.find(offset); it != m_file_sizes.end())
+        return it->second;
+
+    goto_entry_locked(offset);
+    const std::uint64_t size = entry_file_size_locked();
+    m_file_sizes.emplace(offset, size);
+
+    return size;
 }
 
 void zip_archive::open(const std::filesystem::path& sys_path)
 {
+    std::unique_lock lock(m_mutex);
+    m_file_sizes.clear();
+
     std::int32_t err = mz_stream_os_open(
         m_stream.get(),
         reinterpret_cast<const char*>(sys_path.u8string().c_str()),
@@ -122,12 +137,17 @@ void zip_archive::open(const std::filesystem::path& sys_path)
 
 void zip_archive::close() noexcept
 {
+    std::unique_lock lock(m_mutex);
+
     mz_zip_close(m_handle.get());
     mz_stream_os_close(m_stream.get());
+    m_file_sizes.clear();
 }
 
 bool zip_archive::goto_first() const
 {
+    std::unique_lock lock(m_mutex);
+
     std::int32_t err = mz_zip_goto_first_entry(m_handle.get());
     if(err == MZ_END_OF_LIST)
         return false;
@@ -139,6 +159,8 @@ bool zip_archive::goto_first() const
 
 bool zip_archive::goto_next() const
 {
+    std::unique_lock lock(m_mutex);
+
     std::int32_t err = mz_zip_goto_next_entry(m_handle.get());
     if(err == MZ_END_OF_LIST)
         return false;
@@ -148,7 +170,7 @@ bool zip_archive::goto_next() const
         throw minizip_error(err);
 }
 
-void zip_archive::goto_entry(std::int64_t offset) const
+void zip_archive::goto_entry_locked(std::int64_t offset) const
 {
     int err = mz_zip_goto_entry(m_handle.get(), offset);
     if(err != MZ_OK)
@@ -157,10 +179,19 @@ void zip_archive::goto_entry(std::int64_t offset) const
 
 bool zip_archive::current_is_dir() const
 {
+    std::unique_lock lock(m_mutex);
+
     return mz_zip_entry_is_dir(m_handle.get()) == MZ_OK;
 }
 
 std::int64_t zip_archive::current_offset() const
+{
+    std::unique_lock lock(m_mutex);
+
+    return current_offset_locked();
+}
+
+std::int64_t zip_archive::current_offset_locked() const
 {
     return mz_zip_get_entry(m_handle.get());
 }
@@ -172,14 +203,14 @@ std::unique_ptr<file_handle> zip_archive::get_fh_of(std::int64_t offset) const
     return make_fh_bytes(read_bytes(offset));
 }
 
-void zip_archive::open_entry() const
+void zip_archive::open_entry_locked() const
 {
     int err = mz_zip_entry_read_open(m_handle.get(), false, nullptr);
     if(err != MZ_OK)
         throw minizip_error(err);
 }
 
-std::size_t zip_archive::read_entry(std::span<std::byte> buf) const
+std::size_t zip_archive::read_entry_locked(std::span<std::byte> buf) const
 {
     // mz_zip_entry_read() reports MZ_PARAM_ERROR for a zero-length request,
     // so zero-sized entries must be handled before reaching minizip.
@@ -195,21 +226,21 @@ std::size_t zip_archive::read_entry(std::span<std::byte> buf) const
     return static_cast<size_t>(result);
 }
 
-std::uint64_t zip_archive::entry_file_size() const
+std::uint64_t zip_archive::entry_file_size_locked() const
 {
     const auto& info = detail::get_entry_info(m_handle.get());
 
     return static_cast<std::uint64_t>(info.uncompressed_size);
 }
 
-std::string_view zip_archive::entry_filename() const
+std::string_view zip_archive::entry_filename_locked() const
 {
     const auto& info = detail::get_entry_info(m_handle.get());
 
     return std::string_view(info.filename, info.filename_size);
 }
 
-void zip_archive::close_entry() const noexcept
+void zip_archive::close_entry_locked() const noexcept
 {
     mz_zip_entry_close(m_handle.get());
 }

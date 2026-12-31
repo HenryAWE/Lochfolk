@@ -10,6 +10,9 @@
 #include <iostream>
 #include <memory>
 #include <filesystem>
+#include <mutex>
+#include <shared_mutex>
+#include <unordered_map>
 #include <lochfolk/io.hpp>
 
 namespace lochfolk
@@ -109,9 +112,18 @@ public:
         friend class zip_archive;
 
         current_entry(const zip_archive& ar)
-            : m_this(&ar)
+            : m_this(&ar),
+              m_lock(ar.m_mutex)
         {
-            m_this->open_entry();
+            m_this->open_entry_locked();
+        }
+
+        current_entry(const zip_archive& ar, std::int64_t offset)
+            : m_this(&ar),
+              m_lock(ar.m_mutex)
+        {
+            m_this->goto_entry_locked(offset);
+            m_this->open_entry_locked();
         }
 
     public:
@@ -120,25 +132,25 @@ public:
 
         ~current_entry()
         {
-            m_this->close_entry();
+            m_this->close_entry_locked();
         }
 
         [[nodiscard]]
         std::uint64_t file_size() const
         {
-            return m_this->entry_file_size();
+            return m_this->entry_file_size_locked();
         }
 
         [[nodiscard]]
         std::string_view filename() const
         {
-            return m_this->entry_filename();
+            return m_this->entry_filename_locked();
         }
 
         [[nodiscard]]
         std::int64_t offset() const
         {
-            return m_this->current_offset();
+            return m_this->current_offset_locked();
         }
 
         /**
@@ -150,11 +162,12 @@ public:
          */
         std::size_t read(std::span<std::byte> buf) const
         {
-            return m_this->read_entry(buf);
+            return m_this->read_entry_locked(buf);
         }
 
     private:
         const zip_archive* m_this;
+        std::unique_lock<std::shared_mutex> m_lock;
     };
 
     [[nodiscard]]
@@ -168,19 +181,24 @@ public:
     ) const override;
 
 private:
-    void open_entry() const;
-    void close_entry() const noexcept;
+    // The *_locked helpers require the caller to hold m_mutex exclusively:
+    // minizip keeps a mutable cursor and stream position in the shared handle,
+    // so even read-only operations cannot run concurrently on it.
+    void open_entry_locked() const;
+    void close_entry_locked() const noexcept;
 
-    std::size_t read_entry(std::span<std::byte> buf) const;
+    std::size_t read_entry_locked(std::span<std::byte> buf) const;
 
     /**
      * @brief Uncompressed file size
      */
-    std::uint64_t entry_file_size() const;
+    std::uint64_t entry_file_size_locked() const;
 
-    std::string_view entry_filename() const;
+    std::string_view entry_filename_locked() const;
 
-    void goto_entry(std::int64_t offset) const;
+    void goto_entry_locked(std::int64_t offset) const;
+
+    std::int64_t current_offset_locked() const;
 
     struct handle_deleter
     {
@@ -194,6 +212,9 @@ private:
 
     std::unique_ptr<void, handle_deleter> m_handle;
     std::unique_ptr<void, stream_deleter> m_stream;
+
+    mutable std::shared_mutex m_mutex;
+    mutable std::unordered_map<std::int64_t, std::uint64_t> m_file_sizes;
 };
 } // namespace lochfolk
 
