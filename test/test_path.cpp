@@ -135,6 +135,126 @@ TEST(Path, Append)
     }
 }
 
+TEST(Path, AppendSelfAlias)
+{
+    using namespace lochfolk::vfs_literals;
+
+    // Longer than the SSO buffer, so each append has to reallocate. In every
+    // case below the argument refers into the path being modified and must be
+    // snapshotted before m_str is grown.
+    const std::string name = "abcdefghijklmnopqrstuvwxyz0123456789";
+
+    {
+        lochfolk::path p = name;
+        p /= p;
+        EXPECT_EQ(p.string(), name + "/" + name);
+    }
+
+    {
+        lochfolk::path p = name;
+        p.append(p);
+        EXPECT_EQ(p.string(), name + "/" + name);
+    }
+
+    {
+        lochfolk::path p = name + "/";
+        p /= p;
+        EXPECT_EQ(p.string(), name + "/" + name + "/");
+    }
+
+    {
+        lochfolk::path p = name + "/tail";
+        p /= p.view().parent_path();
+        EXPECT_EQ(p.string(), name + "/tail/" + name);
+    }
+
+    {
+        lochfolk::path p = name;
+        p.append(p.view().filename());
+        EXPECT_EQ(p.string(), name + "/" + name);
+    }
+
+    // An absolute argument replaces the path, even when it aliases *this.
+    {
+        lochfolk::path p = "/" + name;
+        p /= p;
+        EXPECT_EQ(p.string(), "/" + name);
+    }
+
+    {
+        lochfolk::path p;
+        p /= p;
+        EXPECT_TRUE(p.empty());
+    }
+}
+
+TEST(Path, Concat)
+{
+    using namespace lochfolk::vfs_literals;
+
+    {
+        lochfolk::path p = "/a";
+        EXPECT_EQ(&p.concat("b"), &p);
+        EXPECT_EQ(p.string(), "/ab");
+
+        p += "c";
+        EXPECT_EQ(p.string(), "/abc");
+
+        p.concat(lochfolk::path("/d"));
+        EXPECT_EQ(p.string(), "/abc/d");
+
+        p += lochfolk::path("/e");
+        EXPECT_EQ(p.string(), "/abc/d/e");
+    }
+
+    // Raw concatenation never inserts a separator, unlike append().
+    {
+        lochfolk::path p = "dir";
+        p += "file";
+        EXPECT_EQ(p.string(), "dirfile");
+    }
+
+    {
+        lochfolk::path p = "a";
+        p += std::string("b");
+        EXPECT_EQ(p.string(), "ab");
+    }
+
+    {
+        lochfolk::path p = "a";
+        std::string_view suffix = "bc";
+        p += suffix;
+        EXPECT_EQ(p.string(), "abc");
+    }
+
+    {
+        lochfolk::path p;
+        p += "abc";
+        EXPECT_EQ(p.string(), "abc");
+    }
+
+    // Self-aliasing arguments must be snapshotted before m_str grows.
+    const std::string name = "abcdefghijklmnopqrstuvwxyz0123456789";
+
+    {
+        lochfolk::path p = name;
+        p.concat(p.string());
+        EXPECT_EQ(p.string(), name + name);
+    }
+
+    {
+        lochfolk::path p = name;
+        p += p;
+        EXPECT_EQ(p.string(), name + name);
+    }
+
+    {
+        lochfolk::path p = name;
+        p.concat(std::string_view(p).substr(0, 5));
+        EXPECT_EQ(p.string(), name + name.substr(0, 5));
+    }
+}
+
 TEST(Path, ParentPath)
 {
     {

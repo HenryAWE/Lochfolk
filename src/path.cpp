@@ -245,22 +245,33 @@ path& path::append(path_view p)
     }
     else // p is relative
     {
-        std::string_view sv = static_cast<std::string_view>(p);
+        // p may refer into m_str (for example, p.append(p.view())). Snapshot
+        // it before growing m_str, since a reallocation would invalidate it.
+        std::string suffix = p.string();
         if(m_str.empty())
-            m_str = sv;
+            m_str = std::move(suffix);
         else if(m_str.back() == separator)
         {
-            m_str += sv;
+            m_str += suffix;
         }
         else
         {
-            m_str.reserve(m_str.size() + 1 + sv.size());
+            m_str.reserve(m_str.size() + 1 + suffix.size());
             m_str += separator;
-            m_str.append(std::string_view(p));
+            m_str += suffix;
         }
 
         return *this;
     }
+}
+
+path& path::concat(std::string_view sv)
+{
+    // sv may refer into m_str (for example, p.concat(p.string())). Snapshot it
+    // before appending, since the append may reallocate m_str.
+    const std::string suffix(sv);
+    m_str.append(suffix);
+    return *this;
 }
 
 path path::lexically_normal() const

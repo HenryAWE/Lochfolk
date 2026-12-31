@@ -363,6 +363,12 @@ public:
     [[nodiscard]]
     LOCHFOLK_API path extension() const;
 
+    /**
+     * @brief Append @p p as a path component, inserting a separator if needed
+     *
+     * An absolute @p p replaces the current path. The argument may refer into
+     * the current path.
+     */
     LOCHFOLK_API path& append(path_view p);
 
     path& operator/=(path_view p)
@@ -377,6 +383,13 @@ public:
         return result;
     }
 
+    /**
+     * @brief Concatenate raw characters without inserting a separator
+     *
+     * Unlike append(), no separator is added between the current path and
+     * @p sv (matching std::filesystem::path::operator+=). The argument may
+     * refer into the current path.
+     */
     LOCHFOLK_API path& concat(std::string_view sv);
 
     template <std::convertible_to<std::string_view> StringView>
