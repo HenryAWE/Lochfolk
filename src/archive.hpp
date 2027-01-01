@@ -132,7 +132,8 @@ public:
 
         ~current_entry()
         {
-            m_this->close_entry_locked();
+            if(!m_closed)
+                m_this->close_entry_locked();
         }
 
         [[nodiscard]]
@@ -165,9 +166,26 @@ public:
             return m_this->read_entry_locked(buf);
         }
 
+        /**
+         * @brief Close the entry and report validation failures
+         *
+         * Unlike the destructor, which closes on a best-effort basis while
+         * unwinding, this checks the result of the minizip close (for example
+         * a CRC mismatch) and throws.
+         */
+        void finish()
+        {
+            if(m_closed)
+                return;
+
+            m_closed = true;
+            m_this->finish_entry_locked();
+        }
+
     private:
         const zip_archive* m_this;
         std::unique_lock<std::shared_mutex> m_lock;
+        bool m_closed = false;
     };
 
     [[nodiscard]]
@@ -186,6 +204,7 @@ private:
     // so even read-only operations cannot run concurrently on it.
     void open_entry_locked() const;
     void close_entry_locked() const noexcept;
+    void finish_entry_locked() const;
 
     std::size_t read_entry_locked(std::span<std::byte> buf) const;
 

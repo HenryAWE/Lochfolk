@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <span>
 #include <sstream>
 #include <stdexcept>
@@ -69,6 +70,44 @@ public:
     {
         return lochfolk::io_result();
     }
+};
+
+class huge_size_handle final : public lochfolk::file_handle
+{
+public:
+    explicit huge_size_handle(std::uint64_t size)
+        : m_size(size)
+    {}
+
+    [[nodiscard]]
+    lochfolk::file_flag get_flags() const override
+    {
+        return lochfolk::file_flag::readable;
+    }
+
+    [[nodiscard]]
+    std::uint64_t file_size() const override
+    {
+        return m_size;
+    }
+
+    bool seek(std::int64_t, lochfolk::whence) override
+    {
+        return true;
+    }
+
+    lochfolk::io_result read(std::span<std::byte>) override
+    {
+        return lochfolk::io_result(0);
+    }
+
+    lochfolk::io_result write(std::span<const std::byte>) override
+    {
+        return lochfolk::io_result();
+    }
+
+private:
+    std::uint64_t m_size;
 };
 
 std::string read_all(
@@ -550,6 +589,70 @@ TEST(VFS, ReadEmptyEntryFromArchive)
 
         EXPECT_EQ(fh->file_size(), 0u);
         EXPECT_EQ(read_all(*fh), "");
+    }
+}
+
+TEST(VFS, CorruptArchiveEntries)
+{
+    namespace stdfs = std::filesystem;
+
+    const char* const fixtures[] = {
+        "test_vfs_data/corrupt_crc.zip",
+        "test_vfs_data/corrupt_size.zip",
+        "test_vfs_data/corrupt_huge_size.zip",
+    };
+    for(const char* fixture : fixtures)
+    {
+        if(!stdfs::exists(fixture))
+            GTEST_SKIP() << fixture << " not found";
+    }
+
+    // A payload byte changed without updating the stored CRC.
+    {
+        lochfolk::virtual_file_system vfs;
+        vfs.mount_archive("/archive", "test_vfs_data/corrupt_crc.zip");
+
+        ASSERT_TRUE(vfs.exists("/archive/payload.txt"));
+        EXPECT_EQ(vfs.file_size("/archive/payload.txt"), 18u);
+        EXPECT_THROW(
+            static_cast<void>(vfs.read_string("/archive/payload.txt", false)),
+            lochfolk::virtual_file_system::error
+        );
+        EXPECT_THROW(
+            vfs.fopen("/archive/payload.txt"),
+            lochfolk::virtual_file_system::error
+        );
+    }
+
+    // Declared size is larger than the stored entry; a short read must fail
+    // instead of being silently truncated.
+    {
+        lochfolk::virtual_file_system vfs;
+        vfs.mount_archive("/archive", "test_vfs_data/corrupt_size.zip");
+
+        ASSERT_TRUE(vfs.exists("/archive/payload.txt"));
+        EXPECT_EQ(vfs.file_size("/archive/payload.txt"), 28u);
+        EXPECT_THROW(
+            vfs.fopen("/archive/payload.txt"),
+            lochfolk::virtual_file_system::error
+        );
+    }
+
+    // A tiny archive declaring a 2 GiB entry must fail without allocating
+    // from the declared size or reading bytes past the archive data.
+    {
+        lochfolk::virtual_file_system vfs;
+        vfs.mount_archive("/archive", "test_vfs_data/corrupt_huge_size.zip");
+
+        ASSERT_TRUE(vfs.exists("/archive/payload.txt"));
+        EXPECT_EQ(
+            vfs.file_size("/archive/payload.txt"),
+            std::uint64_t{0x80000000}
+        );
+        EXPECT_THROW(
+            vfs.fopen("/archive/payload.txt"),
+            lochfolk::virtual_file_system::error
+        );
     }
 }
 
@@ -1435,6 +1538,50 @@ TEST(VFS, StreamReadError)
 
     EXPECT_TRUE(vfss.bad());
     EXPECT_FALSE(vfss.eof());
+}
+
+TEST(VFS, StreamSeekRange)
+{
+    constexpr std::int64_t max_pos =
+        std::numeric_limits<std::int64_t>::max();
+    constexpr std::uint64_t over_max =
+        static_cast<std::uint64_t>(max_pos) + 10;
+
+    // A valid target below INT64_MAX is still reachable when the handle
+    // reports a size above it.
+    {
+        lochfolk::ivfstream vfss(
+            std::make_unique<huge_size_handle>(over_max)
+        );
+        vfss.seekg(-10, std::ios_base::end);
+        EXPECT_FALSE(vfss.fail());
+        EXPECT_EQ(vfss.tellg(), std::streampos(std::streamoff(max_pos)));
+    }
+
+    // Targets that cannot be represented by the public int64_t/streamoff
+    // position type must fail instead of overflowing.
+    {
+        lochfolk::ivfstream vfss(
+            std::make_unique<huge_size_handle>(over_max)
+        );
+        vfss.seekg(-9, std::ios_base::end);
+        EXPECT_TRUE(vfss.fail());
+    }
+    {
+        lochfolk::ivfstream vfss(
+            std::make_unique<huge_size_handle>(
+                std::numeric_limits<std::uint64_t>::max()
+            )
+        );
+        vfss.seekg(0, std::ios_base::end);
+        EXPECT_TRUE(vfss.fail());
+    }
+    {
+        lochfolk::ivfstream vfss(std::make_unique<huge_size_handle>(0));
+        vfss.seekg(max_pos, std::ios_base::beg);
+        EXPECT_FALSE(vfss.fail());
+        EXPECT_EQ(vfss.tellg(), std::streampos(std::streamoff(max_pos)));
+    }
 }
 
 TEST(VFS, StreamAdapter)

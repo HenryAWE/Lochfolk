@@ -175,6 +175,12 @@ public:
     [[nodiscard]]
     LOCHFOLK_API bool is_directory(path_view p) const;
 
+    /**
+     * @brief Size of a virtual file in bytes
+     *
+     * @throw virtual_file_system::error if the path does not exist or an
+     * archive entry has invalid metadata
+     */
     [[nodiscard]]
     LOCHFOLK_API std::uint64_t file_size(path_view p) const;
 
@@ -204,8 +210,9 @@ public:
      * while reading. The conversion is applied to every kind of entry and
      * is independent of the host platform.
      *
-     * @throw virtual_file_system::error if the path does not exist or is a
-     * directory
+     * @throw virtual_file_system::error if the path does not exist, is a
+     * directory, or an archive entry cannot be read (for example because its
+     * data does not match the declared size or CRC)
      * @throw std::invalid_argument if no access mode is requested
      * @throw std::system_error if a host file cannot be opened
      */
@@ -231,8 +238,8 @@ public:
      * @param mode `in` (text, the default) or `in|binary`; requesting
      * `out`/`app`/`trunc` throws `std::invalid_argument`
      *
-     * @throw virtual_file_system::error if the path does not exist or is a
-     * directory
+     * @throw virtual_file_system::error if the path does not exist, is a
+     * directory, or an archive entry cannot be read
      * @throw std::invalid_argument if a write mode is requested
      * @throw std::system_error if a host file cannot be opened
      */
@@ -245,6 +252,9 @@ public:
      *
      * @param p Path
      * @param convert_crlf Convert CRLF to LF while reading
+     *
+     * @throw virtual_file_system::error if the path does not exist or cannot
+     * be read
      */
     [[nodiscard]]
     LOCHFOLK_API std::string read_string(path_view p, bool convert_crlf = true);

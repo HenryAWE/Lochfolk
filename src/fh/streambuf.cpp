@@ -177,7 +177,7 @@ fh_streambuf::pos_type fh_streambuf::seekoff(
     if(!(which & std::ios_base::in) || (which & std::ios_base::out))
         return pos_type(off_type(-1));
 
-    std::int64_t base = 0;
+    std::uint64_t base = 0;
     switch(way)
     {
     case std::ios_base::beg:
@@ -185,49 +185,54 @@ fh_streambuf::pos_type fh_streambuf::seekoff(
         break;
 
     case std::ios_base::cur:
-        base = static_cast<std::int64_t>(logical_pos());
+        base = logical_pos();
         break;
 
     case std::ios_base::end:
-        base = static_cast<std::int64_t>(m_fh->file_size());
+        base = m_fh->file_size();
         break;
 
     default:
         return pos_type(off_type(-1));
     }
 
-    std::int64_t target = 0;
+    constexpr auto max_pos = static_cast<std::uint64_t>(
+        std::numeric_limits<std::int64_t>::max()
+    );
+
+    std::uint64_t target = 0;
     if(off < 0)
     {
         // Compute the magnitude without negating the most negative value.
         const auto delta = static_cast<std::uint64_t>(-(off + 1)) + 1;
-        if(delta > static_cast<std::uint64_t>(base))
+        if(delta > base)
             return pos_type(off_type(-1));
 
-        target = base - static_cast<std::int64_t>(delta);
+        target = base - delta;
     }
     else
     {
         const auto delta = static_cast<std::uint64_t>(off);
-        const auto room = static_cast<std::uint64_t>(
-            std::numeric_limits<std::int64_t>::max() - base
-        );
-        if(delta > room)
+        if(delta > max_pos || base > max_pos - delta)
             return pos_type(off_type(-1));
 
-        target = base + static_cast<std::int64_t>(delta);
+        target = base + delta;
     }
 
-    if(!m_fh->seek(target, whence::begin))
+    if(target > max_pos)
         return pos_type(off_type(-1));
 
-    m_raw_begin = static_cast<std::uint64_t>(target);
-    m_raw_read_pos = static_cast<std::uint64_t>(target);
+    const auto signed_target = static_cast<std::int64_t>(target);
+    if(!m_fh->seek(signed_target, whence::begin))
+        return pos_type(off_type(-1));
+
+    m_raw_begin = target;
+    m_raw_read_pos = target;
     m_pairs.clear();
     m_pending_cr = false;
     m_eof = false;
     setg(m_buf, m_buf, m_buf);
-    return pos_type(off_type(target));
+    return pos_type(off_type(signed_target));
 }
 
 fh_streambuf::pos_type fh_streambuf::seekpos(

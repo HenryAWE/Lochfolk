@@ -1,5 +1,7 @@
 #include "archive.hpp"
+#include <algorithm>
 #include <cassert>
+#include <limits>
 #include <span>
 #include <filesystem>
 #include <mz.h>
@@ -85,15 +87,44 @@ zip_archive::~zip_archive()
 
 std::vector<std::byte> zip_archive::read_bytes(std::int64_t offset) const
 {
-    std::vector<std::byte> result;
-
     auto entry = current_entry(*this, offset);
 
-    std::size_t sz = entry.file_size();
-    result.resize(sz);
-    sz = entry.read(result);
-    if(sz != result.size()) [[unlikely]]
-        result.resize(sz);
+    const std::uint64_t declared = entry.file_size();
+    if(declared > std::numeric_limits<std::size_t>::max()) [[unlikely]]
+        throw minizip_error(MZ_FORMAT_ERROR);
+
+    const std::size_t expected = static_cast<std::size_t>(declared);
+    constexpr std::size_t chunk_size = 64 * 1024;
+    std::vector<std::byte> result;
+
+    // Grow the buffer only as data actually arrives. Never size it from the
+    // archive's self-declared (and therefore untrusted) uncompressed size.
+    while(result.size() < expected)
+    {
+        const std::size_t old_size = result.size();
+        const std::size_t want = std::min(
+            chunk_size, expected - old_size
+        );
+        result.resize(old_size + want);
+
+        const std::size_t got = entry.read(
+            std::span<std::byte>(result.data() + old_size, want)
+        );
+        result.resize(old_size + got);
+        if(got < want)
+            break;
+    }
+
+    if(result.size() != expected) [[unlikely]]
+        throw minizip_error(MZ_DATA_ERROR);
+
+    std::byte extra{};
+    if(entry.read(std::span<std::byte>(&extra, 1)) != 0) [[unlikely]]
+        throw minizip_error(MZ_DATA_ERROR);
+
+    // Validate the CRC (and the consumed compressed size) before returning
+    // the data. A corrupt archive must not be served as valid content.
+    entry.finish();
 
     return result;
 }
@@ -217,18 +248,35 @@ std::size_t zip_archive::read_entry_locked(std::span<std::byte> buf) const
     if(buf.empty()) [[unlikely]]
         return 0;
 
-    std::int32_t result = mz_zip_entry_read(
-        m_handle.get(), buf.data(), static_cast<std::int32_t>(buf.size())
-    );
-    if(result < 0)
-        throw minizip_error(result);
+    constexpr std::size_t chunk_size = 1024 * 1024;
+    std::size_t total = 0;
+    while(total < buf.size())
+    {
+        const std::size_t chunk = std::min(
+            chunk_size, buf.size() - total
+        );
+        const std::int32_t result = mz_zip_entry_read(
+            m_handle.get(),
+            buf.data() + total,
+            static_cast<std::int32_t>(chunk)
+        );
+        if(result < 0)
+            throw minizip_error(result);
 
-    return static_cast<size_t>(result);
+        total += static_cast<std::size_t>(result);
+        if(result == 0)
+            break;
+    }
+
+    return total;
 }
 
 std::uint64_t zip_archive::entry_file_size_locked() const
 {
     const auto& info = detail::get_entry_info(m_handle.get());
+
+    if(info.uncompressed_size < 0 || info.compressed_size < 0) [[unlikely]]
+        throw minizip_error(MZ_FORMAT_ERROR);
 
     return static_cast<std::uint64_t>(info.uncompressed_size);
 }
@@ -243,6 +291,13 @@ std::string_view zip_archive::entry_filename_locked() const
 void zip_archive::close_entry_locked() const noexcept
 {
     mz_zip_entry_close(m_handle.get());
+}
+
+void zip_archive::finish_entry_locked() const
+{
+    const std::int32_t err = mz_zip_entry_close(m_handle.get());
+    if(err != MZ_OK)
+        throw minizip_error(err);
 }
 
 void zip_archive::handle_deleter::operator()(void* handle) const noexcept

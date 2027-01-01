@@ -269,7 +269,16 @@ std::uint64_t virtual_file_system::file_size(path_view p) const
     if(!f) [[unlikely]]
         throw error(vfs_err_msg(p, " is not found"));
 
-    return f->file_size();
+    try
+    {
+        return f->file_size();
+    }
+    catch(const zip_archive::minizip_error& e)
+    {
+        throw error(
+            vfs_err_msg(p, " has invalid archive metadata: ") + e.what()
+        );
+    }
 }
 
 bool virtual_file_system::remove(path_view p)
@@ -322,7 +331,19 @@ std::unique_ptr<file_handle> virtual_file_system::fopen(
     if(f->is_directory())
         throw error(vfs_err_msg(p, " is a directory"));
 
-    std::unique_ptr<file_handle> fh = f->get_fh(flags);
+    std::unique_ptr<file_handle> fh;
+    try
+    {
+        fh = f->get_fh(flags);
+    }
+    catch(const zip_archive::minizip_error& e)
+    {
+        throw error(
+            vfs_err_msg(p, " could not be read from its archive: ") +
+            e.what()
+        );
+    }
+
     if(convert_crlf && fh->readable())
         fh = std::make_unique<fh_crlf>(std::move(fh));
 
